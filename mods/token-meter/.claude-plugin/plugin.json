@@ -1,0 +1,1 @@
+{ "name": "token-meter", "version": "0.4.4", "description": "Pane and status line showing token use per hour, day and week across all local sessions, plus subscription limits and a per-model split", "types": "./types/index.d.ts" }

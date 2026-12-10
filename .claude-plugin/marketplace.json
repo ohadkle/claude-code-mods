@@ -1,0 +1,18 @@
+{
+  "name": "ohad-mods",
+  "owner": {
+    "name": "Ohad Kleinman"
+  },
+  "plugins": [
+    {
+      "name": "token-meter",
+      "source": "./mods/token-meter",
+      "description": "Weekly token budget band above the prompt, with an hourly/daily/weekly breakdown pane"
+    },
+    {
+      "name": "session-lights",
+      "source": "./mods/session-lights",
+      "description": "Traffic-light window outside Claude: red when a session waits for you, amber while it works, green when done"
+    }
+  ]
+}
