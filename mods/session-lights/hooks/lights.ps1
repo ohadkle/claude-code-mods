@@ -53,6 +53,15 @@ $colors = @{
 }
 $words = @{ 'needs-you' = 'מחכה לך'; 'error' = 'שגיאה'; 'working' = 'עובד'; 'done' = 'סיים' }
 $staleMs = 180000
+# A finished (green) session leaves the list after this long. The time counts
+# from the later of its last state change and the last moment it was seen with
+# subagents or background tasks running, so a long job that just ended is not
+# already old.
+$oldMs = 1200000
+$script:lastBusy = @{}
+# Old rows are counted on the footer line and shown only while this is on.
+$script:showOld = $false
+$script:oldCount = 0
 
 # Hidden rows: session id -> the 'since' of the state it was hidden in. A new
 # state gives a new 'since', so the row comes back by itself.
@@ -202,6 +211,14 @@ function Read-Sessions {
     $n += $bg
     $s | Add-Member -NotePropertyName busy -NotePropertyValue $n -Force
     $s | Add-Member -NotePropertyName light -NotePropertyValue $light -Force
+    if ($n -gt 0) { $script:lastBusy[$s.id] = $now }
+    $busySeen = $(if ($script:lastBusy.ContainsKey($s.id)) { [int64]$script:lastBusy[$s.id] } else { 0L })
+    $old = $light -eq 'done' -and ($now - [Math]::Max([int64]$s.since, $busySeen)) -gt $oldMs
+    $s | Add-Member -NotePropertyName old -NotePropertyValue $old -Force
+    # The order within a group: a finished row counts from when its work really
+    # ended, not from its last state change.
+    $sortAt = $(if ($light -eq 'done') { [Math]::Max([int64]$s.since, $busySeen) } else { [int64]$s.since })
+    $s | Add-Member -NotePropertyName sortAt -NotePropertyValue $sortAt -Force
     if ($script:hidden.ContainsKey($s.id)) {
       if ($script:hidden[$s.id] -eq [int64]$s.since -and $n -eq 0) { continue }
       $script:hidden.Remove($s.id); Save-Hidden
@@ -209,26 +226,46 @@ function Read-Sessions {
     $s | Add-Member -NotePropertyName title -NotePropertyValue (Get-Title $s.id) -Force
     $list += $s
   }
+  # A busy stamp older than $oldMs no longer changes any row's age.
+  foreach ($id in @($script:lastBusy.Keys)) { if (($now - $script:lastBusy[$id]) -gt $oldMs) { $script:lastBusy.Remove($id) } }
   $rank = @{ 'needs-you' = 0; 'error' = 0; 'working' = 1; 'done' = 2 }
-  return $list | Sort-Object { $rank[$_.light] }, { -[int64]$_.since }
+  return $list | Sort-Object { $rank[$_.light] }, { [int]$_.old }, { -$_.sortAt }
 }
+
+# The last line: how many old finished sessions are folded away (a click shows
+# them), then how many rows do not fit the screen. '' when it has nothing to say.
+function Footer-Text {
+  $parts = @()
+  if ($script:oldCount -gt 0) {
+    $parts += $(if ($script:showOld) { 'הסתר ישנים' } else { "עוד $($script:oldCount) ישנים" })
+  }
+  if ($script:extra) { $parts += "+$($script:extra)" }
+  $parts -join ' · '
+}
+# Below the last row; below the "no sessions" text when there are no rows.
+function Footer-Y { if ($script:rows.Count) { 8 + 40 * $script:rows.Count } else { 30 } }
 
 # Only as many rows as fit on the window's screen; the rest are counted on a
 # last line. Sessions waiting for you or working sort first, so they stay.
 $script:extra = 0
 function Update-Rows {
   $all = @(Read-Sessions)
+  $script:oldCount = @($all | Where-Object { $_.old }).Count
+  # Nothing old left: the next row to age out starts folded away.
+  if ($script:oldCount -eq 0) { $script:showOld = $false }
+  if (-not $script:showOld) { $all = @($all | Where-Object { -not $_.old }) }
   $screen = [System.Windows.Forms.Screen]::FromControl($form).WorkingArea
   # Rows fill the space below the window's top; the window moves up only when
   # not even three rows fit there.
   $max = [Math]::Max(3, [Math]::Floor(($screen.Bottom - $form.Top - 36) / 40))
   $script:extra = [Math]::Max(0, $all.Count - $max)
   $script:rows = @($all | Select-Object -First $max)
-  $h = [Math]::Max(40, 8 + 40 * $script:rows.Count + $(if ($script:extra) { 20 } else { 0 }))
+  $footer = (Footer-Text) -ne ''
+  $h = $(if ($script:rows.Count) { 8 + 40 * $script:rows.Count + $(if ($footer) { 20 } else { 0 }) } else { $(if ($footer) { 56 } else { 40 }) })
   if ($form.Height -ne $h) { $form.Height = $h }
   if ($form.Bottom -gt $screen.Bottom) { $form.Top = [Math]::Max($screen.Top, $screen.Bottom - $h) }
   # Repaint only when what the rows show has changed.
-  $look = (@($script:rows | ForEach-Object { "$($_.id)|$($_.state)|$($_.agentCount)|$($_.bgCount)|$($_.title)|$($_.label)|$($_.cwd)" }) -join "`n") + "|$($script:extra)"
+  $look = (@($script:rows | ForEach-Object { "$($_.id)|$($_.state)|$($_.agentCount)|$($_.bgCount)|$($_.title)|$($_.label)|$($_.cwd)|$($_.old)" }) -join "`n") + "|$($script:extra)|$($script:oldCount)|$($script:showOld)"
   if ($look -ne $script:look) { $script:look = $look; $form.Invalidate() }
   $breathing = @($script:rows | Where-Object { $_.busy -gt 0 }).Count -gt 0
   if ($script:breath -and $script:breath.Enabled -ne $breathing) { $script:breath.Enabled = $breathing }
@@ -289,6 +326,8 @@ $form.Add_Paint({
   $grey = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(150, 150, 150))
   if ($script:rows.Count -eq 0) {
     $g.DrawString('אין סשנים פעילים', $small, $grey, 12, 12)
+    $last = Footer-Text
+    if ($last) { Draw-Line $g $last $small $grey (Footer-Y) }
     return
   }
   $y = 8
@@ -309,7 +348,8 @@ $form.Add_Paint({
     if (Can-Hide $s) { $g.DrawString('×', $font, $grey, ($form.Width - 24), ($y + 9)) }
     $y += 40
   }
-  if ($script:extra) { $g.DrawString("+$($script:extra)", $small, $grey, 12, $y) }
+  $last = Footer-Text
+  if ($last) { Draw-Line $g $last $small $grey (Footer-Y) }
 })
 
 $timer = New-Object System.Windows.Forms.Timer
@@ -365,6 +405,13 @@ $form.Add_MouseUp({ $script:drag = $null })
 # its session in the app.
 $form.Add_MouseClick({ param($sender, $e)
   if ($e.Button -ne 'Left' -or $script:moved) { return }
+  # The footer line folds the old rows away or shows them.
+  $fy = Footer-Y
+  if ($script:oldCount -gt 0 -and $e.Y -ge $fy -and $e.Y -lt ($fy + 20)) {
+    $script:showOld = -not $script:showOld
+    Update-Rows
+    return
+  }
   $i = [Math]::Floor(($e.Y - 8) / 40)
   if ($i -lt 0 -or $i -ge $script:rows.Count) { return }
   $s = $script:rows[$i]
