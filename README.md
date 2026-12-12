@@ -5,7 +5,7 @@ Mods for Claude Code, as one plugin marketplace (`ohad-mods`).
 | Mod | What it does |
 | --- | --- |
 | `token-meter` | A band above the prompt with the subscription limits and the weekly pace, and a pane with token use per hour, day and week, split by model (`/tokens`, `/tokens-budget`) |
-| `session-lights` | Windows only. An always-on-top window outside Claude with one light per session: red when it waits for you, amber while it works, green when it is done. Click a row to open that session in the desktop app. `/lights` opens the window or brings it back |
+| `session-lights` | Windows only. An always-on-top window outside Claude with one light per session: red when it waits for you, amber while it works, green when it is done. A session that has been done for more than 20 minutes folds away into a footer line that counts it; click the line to show or hide those sessions. Click a row to open that session in the desktop app. `/lights` opens the window or brings it back |
 
 ## Install
 
